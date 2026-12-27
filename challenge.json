@@ -1,0 +1,66 @@
+{
+  "id": "021-stuck-jobs",
+  "number": "021",
+  "title": "Jobs That Never Finish",
+  "summary": "One cut-off phone photo stopped every order confirmation at a photo printing shop. The background worker keeps retrying it.",
+  "difficulty": "Advanced",
+  "type": "Debug",
+  "estimatedMinutes": 45,
+  "stack": [
+    "Node.js",
+    "TypeScript",
+    "Express",
+    "Job queue"
+  ],
+  "skills": [
+    "background-jobs",
+    "retries",
+    "backoff",
+    "dead-letter-queue",
+    "debugging"
+  ],
+  "status": "live",
+  "incident": "Fernhill Prints takes photo orders on its website and leaves the slow work to a background worker: rendering print previews, emailing the confirmation and sending the order to the print lab. Since 09:40 no customer has received a confirmation and the lab has had no orders. The queue keeps growing, the worker is busy every second, and nothing is crashing. The first order of the morning had a photo uploaded from a phone.",
+  "expectedBehavior": [
+    "A job that fails is tried again later, waiting longer before each new attempt: 2 seconds, then 4, then 8, then 16.",
+    "After 5 failed attempts the job is given up and kept as a dead letter with its last error, so people can look at it. It is never run again.",
+    "A job that can never succeed never holds up the jobs behind it: every other order is confirmed and sent to the lab.",
+    "A job that fails only once, such as the print lab answering 503 at a busy moment, still succeeds on a later attempt."
+  ],
+  "evidence": [
+    "09:40:12.204 [worker] job_0001 render-preview failed (attempt 1): Unsupported image: HEIC header truncated (IMG_4471.HEIC)",
+    "09:40:12.224 [worker] job_0001 render-preview failed (attempt 2): Unsupported image: HEIC header truncated (IMG_4471.HEIC)",
+    "09:40:12.244 [worker] job_0001 render-preview failed (attempt 3): Unsupported image: HEIC header truncated (IMG_4471.HEIC)",
+    "… 4 hours later …",
+    "13:41:07.916 [worker] job_0001 render-preview failed (attempt 722914): Unsupported image: HEIC header truncated (IMG_4471.HEIC)",
+    "GET /api/queue → counts: { queued: 1843, running: 1, done: 0, dead: 0 } · oldestQueuedJob: job_0001 render-preview, attempts 722914",
+    "npm test · a job that can never succeed › does not hold up the orders behind it — expected [] to have a length of 11 but got 0"
+  ],
+  "evidenceTitle": "worker log and queue health · Fernhill Prints, Saturday morning",
+  "mission": "Find out why one broken photo stops every other order, then give the worker a retry policy that waits longer before each attempt and gives up after 5 attempts, keeping the job as a dead letter, without losing or skipping any other job.",
+  "hints": [
+    "Look at the attempt numbers and times in the worker log: how far apart are the attempts on job_0001, and has any other job id appeared since 09:40? Then call GET /api/queue and look at oldestQueuedJob.",
+    "Read what src/queue/worker.ts does when a handler throws, and what JobStore.release() and JobStore.claimNext() in src/queue/jobStore.ts do with that job. When does the failed job become ready again, and where is it in the queue?",
+    "Give the failure path a retry policy: release the job with a runAt in the future that doubles each time (2 s × 2^(attempts − 1)), and once it has failed 5 times, call store.bury() instead. claimNext() already skips jobs whose runAt is in the future."
+  ],
+  "prerequisites": "You need Node.js 20+ (22 recommended) and npm. No database or Docker is required.",
+  "setup": [
+    {
+      "title": "Install dependencies",
+      "commands": "npm ci\ncp .env.example .env"
+    },
+    {
+      "title": "Run the orders API and the worker",
+      "commands": "npm run api",
+      "note": "The API listens on 127.0.0.1:3021 and the worker runs in the same process. Three of this morning's orders are already queued; the first one has the cut-off phone photo. Watch the log, then call GET http://127.0.0.1:3021/api/queue."
+    },
+    {
+      "title": "Run the tests",
+      "commands": "npm test",
+      "note": "The tests use a fake clock, so minutes of retries take a fraction of a second."
+    }
+  ],
+  "investigate": "Start the API and watch the worker log for a few seconds: which job is running, how often, and does any other job ever run? Call GET /api/queue and GET /api/queue/jobs?status=queued. Place a new order with POST /api/orders and check with GET /api/orders/<id> whether its jobs ever start. Then read src/queue/worker.ts and src/queue/jobStore.ts: follow one failed job from the catch block to the next claimNext(). Keep the API and the job store's rules as they are.",
+  "testCommand": "npm test",
+  "verifyNote": "The API tests and the normal-order tests pass on the starter. Three queue tests fail until the bug is fixed: a broken job must not block the others, retries must wait longer each time, and the job must be given up after 5 attempts as a dead letter."
+}

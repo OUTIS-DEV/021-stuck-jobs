@@ -1,0 +1,12 @@
+{
+  "name": "Jobs That Never Finish (Node 22)",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "postCreateCommand": "npm ci && ([ -f .env ] || cp .env.example .env)",
+  "forwardPorts": [3021],
+  "portsAttributes": {
+    "3021": { "label": "Orders API" }
+  },
+  "customizations": {
+    "vscode": { "extensions": ["dbaeumer.vscode-eslint", "vitest.explorer"] }
+  }
+}
